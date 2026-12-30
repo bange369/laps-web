@@ -24,7 +24,8 @@
     <h2>Запрос LAPS пароля</h2>
     <label>Имя компьютера</label>
     <input id="pc" type="text" placeholder="Например: ALAAP01PC89" autocapitalize="characters">
-    <label>Пароль от KAZPOST\tech_zyesenbek</label>
+    <button id="checkBtn" class="btn-secondary" onclick="checkName()">Проверить свободно ли имя</button>
+    <label style="margin-top:14px;">Пароль от KAZPOST\tech_zyesenbek</label>
     <input id="pass" type="password" placeholder="Введите пароль для проверки на ПК">
     <button id="sendBtn" onclick="requestLaps()">Проверить и получить пароль</button>
     <div id="statusBox" class="result" style="display:none;"></div>
@@ -84,6 +85,64 @@
         opts.body = JSON.stringify(bodyObj);
       }
       return fetch(url, opts);
+    }
+    async function checkName() {
+      saveCfg(true);
+      const owner = localStorage.getItem('owner');
+      const repo = localStorage.getItem('repo');
+      const token = localStorage.getItem('token');
+      const pc = $('pc').value.trim();
+
+      if (!owner || !repo || !token) {
+        $('cfgDetails').open = true;
+        return alert('Заполните логин, репозиторий и токен в настройках ниже');
+      }
+      if (!pc) return alert('Введите имя ПК');
+
+      const box = $('statusBox');
+      box.style.display = 'block';
+      box.innerHTML = 'Проверка имени в домене...';
+      $('checkBtn').disabled = true; $('sendBtn').disabled = true;
+
+      try {
+        let sha = null;
+        const getRes = await ghFetch('task.json');
+        if (getRes.ok) { const d = await getRes.json(); sha = d.sha; }
+        const reqId = Date.now().toString();
+        const payload = { message: 'check', content: toB64(JSON.stringify({ id: reqId, pc, action: 'check' })) };
+        if (sha) payload.sha = sha;
+
+        const putRes = await ghFetch('task.json', 'PUT', payload);
+        if (!putRes.ok) {
+          let errInfo = `HTTP ${putRes.status}`;
+          try { const eData = await putRes.json(); if (eData.message) errInfo += `: ${eData.message}`; } catch (e) {}
+          throw new Error(`Ошибка GitHub (${errInfo})`);
+        }
+
+        for (let i = 0; i < 15; i++) {
+          await new Promise(r => setTimeout(r, 2000));
+          const res = await ghFetch('result.json');
+          if (res.ok) {
+            const data = await res.json();
+            const parsed = JSON.parse(fromB64(data.content));
+            if (parsed.id === reqId) {
+              if (parsed.status === 'free') {
+                box.innerHTML = `<div>Имя: <b>${parsed.pc}</b></div><div class="pass-box" style="color:#34C759;">Свободно ✓</div>`;
+              } else if (parsed.status === 'taken') {
+                box.innerHTML = `<div>Имя: <b>${parsed.pc}</b></div><div class="pass-box err">Занято ✗</div>`;
+              } else {
+                box.innerHTML = `<span class="err">${parsed.message}</span>`;
+              }
+              $('checkBtn').disabled = false; $('sendBtn').disabled = false;
+              return;
+            }
+          }
+        }
+        box.innerHTML = '<span class="err">Таймаут: рабочий ПК не ответил за 30 секунд.</span>';
+      } catch (e) {
+        box.innerHTML = `<span class="err">${e.message}</span>`;
+      }
+      $('checkBtn').disabled = false; $('sendBtn').disabled = false;
     }
     async function requestLaps() {
       saveCfg(true);
